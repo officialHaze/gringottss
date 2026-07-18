@@ -18,6 +18,8 @@ type Credential struct {
 	CreatedAt      string
 	UpdatedAt      string
 	FormInputXpath string
+	Hostname       sql.NullString
+	Domain         sql.NullString
 }
 
 type Url struct {
@@ -25,4 +27,6 @@ type Url struct {
 	Url       string
 	CreatedAt string
 	UpdatedAt string
+	Hostname  sql.NullString
+	Domain    sql.NullString
 }

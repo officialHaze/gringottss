@@ -11,19 +11,21 @@ import (
 )
 
 const addCredential = `-- name: AddCredential :one
-INSERT INTO credentials (id, url, form_input_id, form_input_name, form_input_xpath, form_input_type, form_input_val)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO credentials (id, url, hostname, domain, form_input_id, form_input_name, form_input_xpath, form_input_type, form_input_val)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 ON CONFLICT (url, form_input_id, form_input_xpath)
 DO UPDATE SET
   form_input_name = excluded.form_input_name,
   form_input_type = excluded.form_input_type,
   form_input_val = excluded.form_input_val
-RETURNING id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath
+RETURNING id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath, hostname, domain
 `
 
 type AddCredentialParams struct {
 	ID             string
 	Url            string
+	Hostname       sql.NullString
+	Domain         sql.NullString
 	FormInputID    string
 	FormInputName  sql.NullString
 	FormInputXpath string
@@ -35,6 +37,8 @@ func (q *Queries) AddCredential(ctx context.Context, arg AddCredentialParams) (C
 	row := q.db.QueryRowContext(ctx, addCredential,
 		arg.ID,
 		arg.Url,
+		arg.Hostname,
+		arg.Domain,
 		arg.FormInputID,
 		arg.FormInputName,
 		arg.FormInputXpath,
@@ -52,6 +56,8 @@ func (q *Queries) AddCredential(ctx context.Context, arg AddCredentialParams) (C
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FormInputXpath,
+		&i.Hostname,
+		&i.Domain,
 	)
 	return i, err
 }
@@ -72,7 +78,7 @@ func (q *Queries) DeleteCredentials(ctx context.Context, arg DeleteCredentialsPa
 }
 
 const getCredentials = `-- name: GetCredentials :many
-SELECT id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath FROM credentials
+SELECT id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath, hostname, domain FROM credentials
 WHERE url = ?1 OR id = ?2
 ORDER BY url ASC, updated_at DESC, id ASC
 `
@@ -101,7 +107,124 @@ func (q *Queries) GetCredentials(ctx context.Context, arg GetCredentialsParams) 
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FormInputXpath,
+			&i.Hostname,
+			&i.Domain,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getCredentialsByDomain = `-- name: GetCredentialsByDomain :many
+SELECT id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath, hostname, domain FROM credentials
+WHERE domain = ?1
+ORDER BY updated_at DESC, id ASC
+`
+
+func (q *Queries) GetCredentialsByDomain(ctx context.Context, domain sql.NullString) ([]Credential, error) {
+	rows, err := q.db.QueryContext(ctx, getCredentialsByDomain, domain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Credential
+	for rows.Next() {
+		var i Credential
+		if err := rows.Scan(
+			&i.ID,
+			&i.Url,
+			&i.FormInputID,
+			&i.FormInputName,
+			&i.FormInputType,
+			&i.FormInputVal,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FormInputXpath,
+			&i.Hostname,
+			&i.Domain,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getCredentialsByHostname = `-- name: GetCredentialsByHostname :many
+SELECT id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath, hostname, domain FROM credentials
+WHERE hostname = ?1
+ORDER BY updated_at DESC, id ASC
+`
+
+func (q *Queries) GetCredentialsByHostname(ctx context.Context, hostname sql.NullString) ([]Credential, error) {
+	rows, err := q.db.QueryContext(ctx, getCredentialsByHostname, hostname)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Credential
+	for rows.Next() {
+		var i Credential
+		if err := rows.Scan(
+			&i.ID,
+			&i.Url,
+			&i.FormInputID,
+			&i.FormInputName,
+			&i.FormInputType,
+			&i.FormInputVal,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FormInputXpath,
+			&i.Hostname,
+			&i.Domain,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCredentialsWOHostnameDomain = `-- name: ListCredentialsWOHostnameDomain :many
+SELECT id, url from credentials
+WHERE hostname IS NULL AND domain IS NULL
+`
+
+type ListCredentialsWOHostnameDomainRow struct {
+	ID  string
+	Url string
+}
+
+func (q *Queries) ListCredentialsWOHostnameDomain(ctx context.Context) ([]ListCredentialsWOHostnameDomainRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCredentialsWOHostnameDomain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCredentialsWOHostnameDomainRow
+	for rows.Next() {
+		var i ListCredentialsWOHostnameDomainRow
+		if err := rows.Scan(&i.ID, &i.Url); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -124,7 +247,7 @@ SET
   form_input_type = ?4,
   form_input_val = ?5
 WHERE url = ?6
-RETURNING id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath
+RETURNING id, url, form_input_id, form_input_name, form_input_type, form_input_val, created_at, updated_at, form_input_xpath, hostname, domain
 `
 
 type UpdateCredentialParams struct {
@@ -156,6 +279,27 @@ func (q *Queries) UpdateCredential(ctx context.Context, arg UpdateCredentialPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FormInputXpath,
+		&i.Hostname,
+		&i.Domain,
 	)
 	return i, err
+}
+
+const updateCredentialWithHostnameDomainById = `-- name: UpdateCredentialWithHostnameDomainById :exec
+UPDATE credentials
+SET
+    hostname = ?1,
+    domain = ?2
+WHERE id = ?3
+`
+
+type UpdateCredentialWithHostnameDomainByIdParams struct {
+	Hostname sql.NullString
+	Domain   sql.NullString
+	ID       string
+}
+
+func (q *Queries) UpdateCredentialWithHostnameDomainById(ctx context.Context, arg UpdateCredentialWithHostnameDomainByIdParams) error {
+	_, err := q.db.ExecContext(ctx, updateCredentialWithHostnameDomainById, arg.Hostname, arg.Domain, arg.ID)
+	return err
 }

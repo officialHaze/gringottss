@@ -23,4 +23,7 @@ func RouteControllerMap(api *gin.RouterGroup) {
 
 	// ====== Keys =====
 	v1.POST("/keys/encryption/generate", controllers.HandleEncryptionKeysGen) // Generate encryption keys (paseto supported)
+
+	// ====== Ops ====== //
+	v1.PATCH("/ops/backfill/hostname-domain", controllers.HandleHostnameDomainBackfill) // Backfill the hostname and domain fields for all existing data under credential and url tables
 }
