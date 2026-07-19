@@ -15,17 +15,15 @@ import (
 	"github.com/officialHaze/gringottss/cli/logger"
 )
 
-var (
-	client = http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			TLSHandshakeTimeout: 10 * time.Second,
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true,
-			},
+var client = http.Client{
+	Timeout: 10 * time.Second,
+	Transport: &http.Transport{
+		TLSHandshakeTimeout: 10 * time.Second,
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true,
 		},
-	}
-)
+	},
+}
 
 func gringottssEngineAPIBaseUrl() string {
 	envs, err := godotenv.Read(path.Join(".env"))
@@ -120,4 +118,31 @@ func GenerateEncryptionKeys(ctx context.Context) {
 	}
 
 	logger.SUCCESS().Println("Encryption keys generated successfully. Restart the gringottss engine.")
+}
+
+// Backfill Hostname and Domain columns in Urls and Credentials DB
+func BackfillHostnameDomain(ctx context.Context) {
+	logger.INFO().Println("Backfilling Hostname and Domain columns in DB....")
+
+	endpoint := fmt.Sprintf("%s/v1/ops/backfill/hostname-domain", gringottssEngineAPIBaseUrl())
+	fmt.Printf("Endpoint: %s\n", endpoint)
+	req, _ := http.NewRequestWithContext(ctx, "PATCH", endpoint, nil)
+
+	res, err := client.Do(req)
+	if err != nil {
+		logger.ERROR().Println(err.Error())
+		os.Exit(1)
+		return
+	}
+	defer res.Body.Close()
+
+	b, _ := io.ReadAll(res.Body)
+
+	if res.StatusCode != http.StatusOK {
+		logger.ERROR().Println(string(b))
+		os.Exit(1)
+		return
+	}
+
+	logger.SUCCESS().Println("Backfill operation completed.")
 }

@@ -29,7 +29,7 @@ async function loadBaseUrlInfo() {
   }
 }
 
-loadBaseUrlInfo();
+loadBaseUrlInfo()
 
 // ─── Save base URL (only used when no .env is present) ────────────────────
 
@@ -113,3 +113,136 @@ async function loadCurrentPageInfo() {
 }
 
 loadCurrentPageInfo();
+
+// ─── NEW: Scoped Credentials Fetching (Hostname / Domain) ──────────────────
+
+// Create a container dynamically to show the scoped results
+const slider = document.getElementById('slider');
+const backBtn = document.getElementById('backBtn');
+const credCountContainer = document.querySelector('.cred-count').parentElement;
+const scopedResultsList = document.getElementById('scopedResultsList'); // New target in the side panel
+
+// scopedResultsDiv.style.marginTop = '12px';
+// credCountContainer.appendChild(scopedResultsDiv);
+
+const radioButtons = document.querySelectorAll('input[name="fetchScope"]');
+
+// Triggered when user selects a radio button
+radioButtons.forEach(radio => {
+  radio.addEventListener('change', async (e) => {
+    const scope = e.target.value;
+    
+    // 1. Slide to the side panel
+    slider.classList.add('show-results');
+    scopedResultsList.innerHTML = '<div style="color: var(--text-muted); padding: 20px;">Fetching credentials...</div>';
+
+    // 2. Fetch data
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.url) return;
+
+    const result = await chrome.runtime.sendMessage({
+      type: "GET_SCOPED_CREDENTIALS",
+      url: tab.url,
+      scope: scope 
+    });
+
+    // 3. Render in the new side panel
+    renderScopedResults(result?.data);
+  });
+});
+
+backBtn.addEventListener('click', () => {
+    slider.classList.remove('show-results');
+    // Optional: reset radio buttons so they can be clicked again
+    radioButtons.forEach(r => r.checked = false);
+});
+
+function renderScopedResults(scopedData) {
+  if (!scopedData || Object.keys(scopedData).length === 0) {
+    scopedResultsList.innerHTML = '<div style="color: var(--text-muted); padding: 10px;">No credentials found for this ' + (document.querySelector('input[name="fetchScope"]:checked')?.value || 'scope') + '.</div>';
+    return;
+  }
+
+  let html = '<div style="display:flex; flex-direction:column; gap:12px;">';
+  
+  for (const [fieldType, creds] of Object.entries(scopedData)) {
+    html += `
+      <div style="background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 10px;">
+        <div style="color: var(--gold); font-size: 11px; font-weight: bold; margin-bottom: 8px; border-bottom: 1px solid var(--border); padding-bottom: 4px;">
+          ${fieldType.toUpperCase()} (${creds.length})
+        </div>`;
+        
+    creds.forEach(cred => {
+      html += `
+          <div style="background: #0a0a0a; border: 1px solid #333; border-radius: 4px; padding: 8px; margin-bottom: 6px;">
+            <div style="color: #fff; font-size: 12px; font-family: monospace; word-break: break-all;">${cred.FormInputVal}</div>
+            <!-- URL Displayed in muted/comment-like style -->
+            <div style="font-size: 10px; color: var(--text-muted); word-break: break-all; margin: 8px 0px;">
+              ${cred.Url}
+            </div>
+            <button class="copy-cred-btn" data-val="${cred.FormInputVal}" style="margin-top: 6px; width: 100%; cursor: pointer;">Copy Value</button>
+          </div>`;
+    });
+    html += `</div>`;
+  }
+  html += '</div>';
+  
+  scopedResultsList.innerHTML = html;
+
+  // Add click events to copy buttons
+  scopedResultsList.querySelectorAll('.copy-cred-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      const val = e.target.getAttribute('data-val');
+      navigator.clipboard.writeText(val);
+      const original = e.target.textContent;
+      e.target.textContent = "Copied!";
+      setTimeout(() => e.target.textContent = original, 1500);
+    });
+  });
+}
+// ─── NEW: Password Generator Logic ──────────────────────────────────────────
+
+const pwPreview = document.getElementById("pw-preview");
+const pwLen = document.getElementById("pw-len");
+const pwLenVal = document.getElementById("pw-len-val");
+const pwRegen = document.getElementById("pw-regen");
+const pwCopy = document.getElementById("pw-copy");
+
+function generatePassword(length) {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+~`|}{[]:;?><,./-=";
+  let password = "";
+  // Ensure cryptographic randomness
+  const randomValues = new Uint32Array(length);
+  window.crypto.getRandomValues(randomValues);
+  
+  for (let i = 0; i < length; i++) {
+    password += chars[randomValues[i] % chars.length];
+  }
+  return password;
+}
+
+function updatePasswordPreview() {
+  const newPw = generatePassword(pwLen.value);
+  pwPreview.textContent = newPw;
+  pwPreview.classList.add("active");
+  pwCopy.disabled = false;
+}
+
+pwLen.addEventListener("input", (e) => {
+  pwLenVal.textContent = e.target.value;
+  updatePasswordPreview();
+});
+
+pwRegen.addEventListener("click", updatePasswordPreview);
+
+pwCopy.addEventListener("click", () => {
+  navigator.clipboard.writeText(pwPreview.textContent);
+  const originalText = pwCopy.textContent;
+  pwCopy.textContent = "Copied!";
+  setTimeout(() => pwCopy.textContent = originalText, 1500);
+});
+
+pwPreview.addEventListener("click", () => {
+  if (!pwPreview.classList.contains("active")) return;
+  pwCopy.click();
+});
