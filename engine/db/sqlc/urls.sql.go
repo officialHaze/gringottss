@@ -7,29 +7,39 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
 
 const addURL = `-- name: AddURL :one
-INSERT INTO urls (id, url)
-VALUES (?1, ?2)
+INSERT INTO urls (id, url, hostname, domain)
+VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT(url) DO UPDATE SET
     updated_at = CURRENT_TIMESTAMP
-RETURNING id, url, created_at, updated_at
+RETURNING id, url, created_at, updated_at, hostname, domain
 `
 
 type AddURLParams struct {
-	ID  string
-	Url string
+	ID       string
+	Url      string
+	Hostname sql.NullString
+	Domain   sql.NullString
 }
 
 func (q *Queries) AddURL(ctx context.Context, arg AddURLParams) (Url, error) {
-	row := q.db.QueryRowContext(ctx, addURL, arg.ID, arg.Url)
+	row := q.db.QueryRowContext(ctx, addURL,
+		arg.ID,
+		arg.Url,
+		arg.Hostname,
+		arg.Domain,
+	)
 	var i Url
 	err := row.Scan(
 		&i.ID,
 		&i.Url,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Hostname,
+		&i.Domain,
 	)
 	return i, err
 }
@@ -45,7 +55,7 @@ func (q *Queries) DeleteURL(ctx context.Context, url string) error {
 }
 
 const getURL = `-- name: GetURL :one
-SELECT id, url, created_at, updated_at FROM urls
+SELECT id, url, created_at, updated_at, hostname, domain FROM urls
 WHERE url = ?1
 `
 
@@ -57,12 +67,14 @@ func (q *Queries) GetURL(ctx context.Context, url string) (Url, error) {
 		&i.Url,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Hostname,
+		&i.Domain,
 	)
 	return i, err
 }
 
 const listURLs = `-- name: ListURLs :many
-SELECT id, url, created_at, updated_at FROM urls
+SELECT id, url, created_at, updated_at, hostname, domain FROM urls
 ORDER BY updated_at DESC
 `
 
@@ -80,6 +92,8 @@ func (q *Queries) ListURLs(ctx context.Context) ([]Url, error) {
 			&i.Url,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Hostname,
+			&i.Domain,
 		); err != nil {
 			return nil, err
 		}
@@ -92,4 +106,56 @@ func (q *Queries) ListURLs(ctx context.Context) ([]Url, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listURLsWOHostnameDomain = `-- name: ListURLsWOHostnameDomain :many
+SELECT id, url FROM urls
+WHERE hostname IS NULL AND domain IS NULL
+`
+
+type ListURLsWOHostnameDomainRow struct {
+	ID  string
+	Url string
+}
+
+func (q *Queries) ListURLsWOHostnameDomain(ctx context.Context) ([]ListURLsWOHostnameDomainRow, error) {
+	rows, err := q.db.QueryContext(ctx, listURLsWOHostnameDomain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListURLsWOHostnameDomainRow
+	for rows.Next() {
+		var i ListURLsWOHostnameDomainRow
+		if err := rows.Scan(&i.ID, &i.Url); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateURLWithHostnameDomainById = `-- name: UpdateURLWithHostnameDomainById :exec
+UPDATE urls
+SET
+    hostname = ?1,
+    domain = ?2
+WHERE id = ?3
+`
+
+type UpdateURLWithHostnameDomainByIdParams struct {
+	Hostname sql.NullString
+	Domain   sql.NullString
+	ID       string
+}
+
+func (q *Queries) UpdateURLWithHostnameDomainById(ctx context.Context, arg UpdateURLWithHostnameDomainByIdParams) error {
+	_, err := q.db.ExecContext(ctx, updateURLWithHostnameDomainById, arg.Hostname, arg.Domain, arg.ID)
+	return err
 }

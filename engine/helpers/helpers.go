@@ -4,12 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"os"
 	"path"
+	"regexp"
+	"strings"
 
 	db "github.com/officialhaze/gringottss/api-server/db/sqlc"
 	"github.com/officialhaze/gringottss/api-server/logger"
 	"github.com/officialhaze/gringottss/api-server/sqliteclient"
+	"golang.org/x/net/publicsuffix"
 )
 
 // Build the Gringottss DB
@@ -144,4 +148,54 @@ func MigrateOldDB(dbname string) error {
 
 	logger.SUCCESS().Println("Data migrated successfully!")
 	return nil
+}
+
+// Normalize a URL
+var urlNormalizeRegex = regexp.MustCompile(`([^:])/+$`)
+
+func NormalizeURL(rawUrl string) string {
+	u, err := url.Parse(rawUrl)
+	if err != nil {
+		logger.ERROR().Printf("Failed to parse URL: %s\n%s", rawUrl)
+		return ""
+	}
+
+	u.RawQuery = "" // Remove all query parameters
+	u.Fragment = "" // Remove any trailing fragments
+	u.RawFragment = ""
+
+	base := u.String()
+
+	// Clean and remove any trailing slashes
+	cleaned := urlNormalizeRegex.ReplaceAllString(base, "$1") // $1 references the characters before trailing slashes, so they don't get deleted
+
+	return strings.TrimSpace(strings.ToLower(cleaned))
+}
+
+// Get hostname from a URL
+func GetHostnameFrom(url_ string) string {
+	u, err := url.Parse(url_)
+	if err != nil {
+		logger.ERROR().Printf("Failed to parse: %s\n%s", url_, err.Error())
+		return ""
+	}
+
+	return u.Hostname()
+}
+
+// Get domain from a URL
+func GetDomainFrom(url_ string) string {
+	u, err := url.Parse(url_)
+	if err != nil {
+		logger.ERROR().Printf("Failed to parse: %s\n%s", url_, err.Error())
+		return ""
+	}
+
+	domain, err := publicsuffix.EffectiveTLDPlusOne(u.Hostname())
+	if err != nil {
+		logger.ERROR().Printf("Failed to extract domain from: %s\n%s", url_, err.Error())
+		return ""
+	}
+
+	return domain
 }

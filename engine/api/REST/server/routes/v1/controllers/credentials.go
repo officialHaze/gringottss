@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/o1egl/paseto"
 	db "github.com/officialhaze/gringottss/api-server/db/sqlc"
+	"github.com/officialhaze/gringottss/api-server/helpers"
 	"github.com/officialhaze/gringottss/api-server/logger"
 	"github.com/officialhaze/gringottss/api-server/sqliteclient"
 	"github.com/officialhaze/gringottss/api-server/util"
@@ -42,10 +43,32 @@ func HandleCredentialAdd(c *gin.Context) {
 	credentialaddctx, cancelcredentialaddctx := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelcredentialaddctx()
 
+	normalizedUrl := helpers.NormalizeURL(payload.URL)
+	hostname := helpers.GetHostnameFrom(normalizedUrl)
+	domain := helpers.GetDomainFrom(normalizedUrl)
+
+	pgHostname := sql.NullString{
+		String: hostname,
+		Valid:  true,
+	}
+	if hostname == "" {
+		pgHostname.Valid = false
+	}
+
+	pgDomain := sql.NullString{
+		String: domain,
+		Valid:  true,
+	}
+	if domain == "" {
+		pgDomain.Valid = false
+	}
+
 	// First add the url
 	urladdArg := db.AddURLParams{
-		ID:  uuid.NewString(),
-		Url: payload.URL,
+		ID:       uuid.NewString(),
+		Url:      normalizedUrl,
+		Hostname: pgHostname,
+		Domain:   pgDomain,
 	}
 
 	_, err := sqliteclient.Queries.AddURL(urladdctx, urladdArg)
@@ -68,6 +91,8 @@ func HandleCredentialAdd(c *gin.Context) {
 	params := db.AddCredentialParams{
 		ID:             uuid.NewString(),
 		Url:            payload.URL,
+		Hostname:       pgHostname,
+		Domain:         pgDomain,
 		FormInputID:    payload.FormInputID,
 		FormInputName:  *formInputName,
 		FormInputXpath: payload.FormInputXPath,
@@ -121,51 +146,48 @@ func HandleCredentialsFetch(c *gin.Context) {
 	id := c.Query("id")
 	url := c.Query("url")
 	_, noPwdEncryption := c.GetQuery("nopwdencryption")
+	_, byHostname := c.GetQuery("byhostname")
+	_, byDomain := c.GetQuery("bydomain")
 
-	fetchctx, cancelfetchctx := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelfetchctx()
+	// byhostname and bydomain cannot be passed together
+	if byHostname && byDomain {
+		c.IndentedJSON(http.StatusMethodNotAllowed, map[string]string{
+			"Error": "Cannot search by hostname and domain @ same time!",
+		})
+		return
+	}
 
+	// Normalize the URL
+	url = helpers.NormalizeURL(url)
+
+	if byHostname {
+		// Get credentials by hostname only
+		hostname := helpers.GetHostnameFrom(url)
+		fmt.Printf("Hostname: %s\n", hostname)
+		pgHostname := sql.NullString{
+			String: hostname,
+			Valid:  true,
+		}
+		fetchCredsnRespond(c, noPwdEncryption, false, pgHostname, sqliteclient.Queries.GetCredentialsByHostname)
+		return
+	} else if byDomain {
+		// Get credentials by domain only
+		domain := helpers.GetDomainFrom(url)
+		pgDomain := sql.NullString{
+			String: domain,
+			Valid:  true,
+		}
+		fetchCredsnRespond(c, noPwdEncryption, false, pgDomain, sqliteclient.Queries.GetCredentialsByDomain)
+		return
+	}
+
+	// Get credentials by URL (Normal fetch)
 	params := db.GetCredentialsParams{
 		Url: url,
 		ID:  id,
 	}
 
-	credentials, err := sqliteclient.Queries.GetCredentials(fetchctx, params)
-	if err != nil {
-		logger.ERROR().Println(err.Error())
-		c.IndentedJSON(http.StatusInternalServerError, map[string]string{
-			"Error": "Internal server error!",
-		})
-		return
-	}
-
-	if len(credentials) <= 0 {
-		c.IndentedJSON(http.StatusOK, map[string]any{
-			"message": "No credentials found.",
-			"data":    nil,
-		})
-		return
-	}
-
-	if noPwdEncryption {
-		// Iterate over the credentials and if password is found
-		// decrypt its value and set the decrypted value
-		for i, cred := range credentials {
-			credptr := &cred
-
-			if cred.FormInputType == "password" {
-				if err := decryptAndSetPassword(credptr, &credentials, i); err != nil {
-					logger.ERROR().Println(err.Error())
-					continue
-				}
-			}
-		}
-	}
-
-	c.IndentedJSON(http.StatusOK, map[string]any{
-		"message": "Credentials found.",
-		"data":    credentials,
-	})
+	fetchCredsnRespond(c, noPwdEncryption, true, params, sqliteclient.Queries.GetCredentials)
 }
 
 // Encrypt plain text password and set the new encrypted value
@@ -227,4 +249,73 @@ func decryptAndSetPassword(credential *db.Credential, credentials *[]db.Credenti
 	(*credentials)[len(*credentials)-1] = tmp
 
 	return nil
+}
+
+// This method helps fetching credentials from DB and send a response.
+// The DB query is passed as a callback fn which is called here to fetch
+// correct data from DB, process it and send an appropriate response.
+func fetchCredsnRespond[T any](c *gin.Context, noPwdEncryption, noGrouping bool, param T, queryFn func(ctx context.Context, p T) ([]db.Credential, error)) {
+	fetchCtx, fetchCtxCancel := context.WithTimeout(c, 10*time.Second)
+	defer fetchCtxCancel()
+
+	creds, err := queryFn(fetchCtx, param)
+	if err != nil {
+		logger.ERROR().Println(err.Error())
+		c.IndentedJSON(http.StatusInternalServerError, map[string]string{
+			"Error": "Internal server error!",
+		})
+		return
+	}
+
+	if len(creds) <= 0 {
+		c.IndentedJSON(http.StatusOK, map[string]any{
+			"message": "No credentials found!",
+			"data":    nil,
+		})
+		return
+	}
+
+	if noPwdEncryption {
+		// Iterate over the credentials and if password is found
+		// decrypt its value and set the decrypted value
+		for i, cred := range creds {
+			credptr := &cred
+
+			if cred.FormInputType == "password" {
+				if err := decryptAndSetPassword(credptr, &creds, i); err != nil {
+					logger.ERROR().Println(err.Error())
+					continue
+				}
+			}
+		}
+	}
+
+	if !noGrouping {
+		// Group the rows by form input type
+		groupedRows := make(map[string][]db.Credential)
+		for _, c := range creds {
+			formInputType := c.FormInputType
+			if formInputType == "" {
+				formInputType = "unknown"
+			}
+
+			if _, exists := groupedRows[formInputType]; exists {
+				groupedRows[formInputType] = append(groupedRows[formInputType], c)
+				continue
+			}
+
+			groupedRows[formInputType] = []db.Credential{c}
+		}
+
+		c.IndentedJSON(http.StatusOK, map[string]any{
+			"message": "Credentials found!",
+			"data":    groupedRows,
+		})
+		return
+	}
+
+	c.IndentedJSON(http.StatusOK, map[string]any{
+		"message": "Credentials found!",
+		"data":    creds,
+	})
 }
