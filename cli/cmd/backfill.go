@@ -34,7 +34,7 @@ var backfillCmd = &cobra.Command{
 
 		for _, task := range backfillTasks {
 			if *task.flagActive {
-				task.runTask(cmd.Context())
+				task.runTask(cmd.Context()) // NOTE: Task invloves calling the engine API to perform backfill opertations
 			}
 		}
 	},
