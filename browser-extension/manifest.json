@@ -1,26 +1,41 @@
 {
   "manifest_version": 3,
   "name": "Gringottss Browser Extension",
-  "version": "2.0.4",
+  "version": "2.1.0",
   "description": "Gringottss is a locally run credential manager for browsers. Save your credentials once and use across multiple browsers.",
-  "permissions": ["activeTab", "storage", "scripting", "tabs"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "activeTab",
+    "storage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "background.js",
-    "scripts": ["background.js"]
+    "scripts": [
+      "background.js"
+    ]
   },
   "browser_specific_settings": {
     "gecko": {
       "id": "gringottss-credential-manager@local",
       "data_collection_permissions": {
-        "required": ["authenticationInfo"]
+        "required": [
+          "authenticationInfo"
+        ]
       }
     }
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
