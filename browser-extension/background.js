@@ -1,16 +1,10 @@
 // background.js — Gringottss Service Worker
 // Handles API communication and reads optional .env config
 
-const DEFAULT_BASE_URL = ""; // fallback if nothing else is configured
+const DEFAULT_BASE_URL = ""; 
 
 // ─── .env Support ────────────────────────────────────────────────────────────
-// If a ".env" file is dropped into the extension's own folder (next to
-// manifest.json) before/when it's loaded as an unpacked extension, we read
-// it as a packaged extension resource (not arbitrary disk access — the
-// service worker can only see files inside its own install directory).
-// A BASE_URL=... line there takes priority over the popup-configured value.
-
-let envCache; // undefined = not loaded yet, null = no .env found
+let envCache; 
 let envLoadPromise = null;
 
 function parseEnv(text) {
@@ -97,10 +91,34 @@ async function fetchCredentials(url) {
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-    console.log(json);
     return { data: json.data || null };
   } catch (e) {
     console.error("[Gringottss] GET credentials failed:", e);
+    return { data: null, error: e.message };
+  }
+}
+
+// NEW: Fetch Scoped Credentials
+async function fetchScopedCredentials(url, scope) {
+  const base = await getBaseUrl();
+  if (!base) return { data: null, error: "Base URL not configured." };
+
+  // Set the specific query param based on user selection
+  const queryParam = scope === "hostname" ? "byhostname=true" : "bydomain=true";
+
+  try {
+    const res = await fetch(
+      `${base}/v1/credentials?url=${encodeURIComponent(url)}&${queryParam}&nopwdencryption`,
+      {
+        method: "GET",
+        headers: { "Content-Type": "application/json" }
+      }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    return { data: json.data || null };
+  } catch (e) {
+    console.error("[Gringottss] GET scoped credentials failed:", e);
     return { data: null, error: e.message };
   }
 }
@@ -128,7 +146,13 @@ async function upsertCredentials(payload) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "GET_CREDENTIALS") {
     fetchCredentials(msg.url).then(sendResponse);
-    return true; // async
+    return true; 
+  }
+
+  // NEW: Route for Scoped Fetching
+  if (msg.type === "GET_SCOPED_CREDENTIALS") {
+    fetchScopedCredentials(msg.url, msg.scope).then(sendResponse);
+    return true;
   }
 
   if (msg.type === "UPSERT_CREDENTIALS") {
